@@ -1,0 +1,52 @@
+# Qwen3-8B QLoRA profile
+# Fits free Google Colab T4 (15 GB VRAM) or L4/A100.
+# Exported GGUF runs on both RTX 3050 8GB (q4_k_m) and RX 9070 XT 16GB (q6_k/q8_0).
+
+model_name: unsloth/Qwen3-8B
+max_seq_length: 4096
+load_in_4bit: true
+enable_thinking: false
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.0
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+data:
+  train_file: data/prepared/train.jsonl
+  val_file: data/prepared/val.jsonl
+
+training:
+  output_dir: outputs/qwen3-8b-codereview
+  num_train_epochs: 2
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 2.0e-4
+  warmup_ratio: 0.05
+  lr_scheduler_type: cosine
+  weight_decay: 0.01
+  logging_steps: 10
+  eval_steps: 100
+  save_steps: 200
+  seed: 42
+  optim: adamw_8bit
+
+chat_template:
+  instruction_part: "<|im_start|>user\n"
+  response_part: "<|im_start|>assistant\n"
+
+export:
+  save_lora_dir: outputs/qwen3-8b-codereview/lora
+  gguf_dir: outputs/qwen3-8b-codereview/gguf
+  quantization_methods:
+    - q4_k_m
+    - q6_k

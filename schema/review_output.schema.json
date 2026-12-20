@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.ai-model/schemas/review-output.schema.json",
+  "title": "CodeReviewOutput",
+  "description": "Structured code review response shared by training, evaluation, and the Rust serving layer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400,
+      "description": "One or two sentence summary of the diff and overall risk."
+    },
+    "findings": {
+      "type": "array",
+      "description": "Actionable review findings. Return an empty array when no real issues exist.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "severity", "category", "title", "comment"],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative file path as shown in the diff header."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Line number in the new version of the file, matching the L<num> prefix in the annotated diff."
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["critical", "high", "medium", "low"]
+          },
+          "category": {
+            "type": "string",
+            "enum": ["bug", "security", "performance", "correctness", "maintainability"]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "comment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1500,
+            "description": "Specific explanation of what breaks or why the change is risky."
+          },
+          "suggestion": {
+            "type": ["string", "null"],
+            "description": "Optional replacement code snippet for the flagged lines."
+          }
+        }
+      }
+    }
+  }
+}

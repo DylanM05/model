@@ -1,0 +1,52 @@
+# Qwen3-Coder-30B-A3B-Instruct QLoRA profile (MoE: 30.5B total, 3.3B active)
+# Tuned for Google Colab A100 (40 GB VRAM).
+# On a 22 GB L4, lower max_seq_length to 4096, batch_size to 1, and gradient_accumulation_steps to 16.
+# Runs at ~3B token speed; fits 24 GB+ GPUs at q4_k_m or 16 GB GPUs with partial expert offload.
+
+model_name: unsloth/Qwen3-Coder-30B-A3B-Instruct
+max_seq_length: 8192
+load_in_4bit: true
+enable_thinking: false
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.0
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+data:
+  train_file: data/prepared/train.jsonl
+  val_file: data/prepared/val.jsonl
+
+training:
+  output_dir: outputs/qwen3-coder-30b-a3b-codereview
+  num_train_epochs: 1
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 1.5e-4
+  warmup_ratio: 0.05
+  lr_scheduler_type: cosine
+  weight_decay: 0.01
+  logging_steps: 10
+  eval_steps: 100
+  save_steps: 200
+  seed: 42
+  optim: adamw_8bit
+
+chat_template:
+  instruction_part: "<|im_start|>user\n"
+  response_part: "<|im_start|>assistant\n"
+
+export:
+  save_lora_dir: outputs/qwen3-coder-30b-a3b-codereview/lora
+  gguf_dir: outputs/qwen3-coder-30b-a3b-codereview/gguf
+  quantization_methods:
+    - q4_k_m

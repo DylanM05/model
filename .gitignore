@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+dist/
+build/
+
+# Datasets, checkpoints, and model weights
+data/
+outputs/
+*.gguf
+*.safetensors
+*.bin
+*.pt
+
+# Rust (Phase 2)
+server/target/
+
+# OS / editors
+.DS_Store
+Thumbs.db
