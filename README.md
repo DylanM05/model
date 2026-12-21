@@ -18,6 +18,27 @@ Primary target model: **`Qwen/Qwen3-Coder-30B-A3B-Instruct`** (30.5B total, 3.3B
   - `eval/prepare_qodo_bench.py` Downloads real multi-file PRs and extracted repository rules from `Qodo/PR-Review-Bench` across multiple repositories.
   - `eval/evaluate.py` Scores any OpenAI-compatible server (`llama-server`, Ollama, vLLM).
   - `eval/eval_unsloth.py` Scores a base model or saved LoRA adapter directly on a Colab GPU without starting an HTTP server.
+- `server/` Rust CLI and Axum HTTP server (`codereview`):
+  - `tree-sitter` codebase architecture mapper across Rust, Python, TypeScript, JavaScript, and Go.
+  - Line-numbered diff annotator matching `diff_formatter.py` byte-for-byte.
+  - Cross-file symbol definition snippets and caller lookup injected into `Repository context:`.
+  - Automatic loading of `.codereview-rules.md` / `CODEREVIEW.md`.
+  - GitHub PR CLI (`codereview pr`), HMAC-verified webhook handler (`POST /v1/webhooks/github`), and inline PR review poster with clickable suggestion blocks.
+  - Async OpenAI-compatible client for `llama-server`, Ollama, or vLLM.
+- `docker-compose.yml`, `server/Dockerfile`, `.env.example`, and `docs/architecture.md`: self-hosted homelab deployment pairing `llama-server` with `codereview`.
+
+## Rust codebase mapper and reviewer (`server/`)
+
+```powershell
+cd server
+cargo test
+cargo run -- map ..
+cargo run -- review --repo .. --staged --dry-run
+cargo run -- pr --pr-url https://github.com/owner/repo/pull/42 --dry-run
+cargo run -- serve --bind 127.0.0.1:3000 --base-url http://127.0.0.1:8080/v1 --model qwen3-coder-30b-a3b
+```
+
+See `docs/architecture.md` for homelab Docker Compose deployment and GitHub webhook setup.
 
 ## Local setup
 

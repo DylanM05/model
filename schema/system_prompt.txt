@@ -6,9 +6,10 @@ Rules:
 3. Do not leave praise, style nitpicks, or speculative comments when the code is sound. If there are no real issues, return an empty findings array.
 4. Anchor every finding to the exact file path and new-file line number marked with L<number> in the annotated diff.
 5. Keep comments direct and technical. State what fails and under what condition.
-6. Respond with valid JSON only, matching this exact shape:
+6. Write findings first and summary last. Limit each title to 120 characters and each comment to 1500 characters. Write a one-sentence summary of at most 400 characters.
+7. Omit "suggestion" or set it to null unless you have a concrete replacement code snippet.
+8. Respond with valid JSON only, matching this exact shape:
 {
-  "summary": "Short summary of the change and risk.",
   "findings": [
     {
       "file": "path/to/file.ext",
@@ -19,5 +20,6 @@ Rules:
       "comment": "Concrete explanation of the issue.",
       "suggestion": "Optional replacement snippet or null"
     }
-  ]
+  ],
+  "summary": "Short summary of the change and risk."
 }

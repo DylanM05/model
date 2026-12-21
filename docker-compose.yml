@@ -1,0 +1,61 @@
+# Local stack: llama.cpp inference server + codereview HTTP server.
+# Copy .env.example to .env, place your GGUF in ./models, then:
+#   docker compose up -d --build
+
+services:
+  llama-server:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    restart: unless-stopped
+    volumes:
+      - ./models:/models:ro
+    command:
+      - --model
+      - /models/${MODEL_FILE:?set MODEL_FILE in .env}
+      - --alias
+      - ${CODEREVIEW_MODEL:-qwen3-coder-30b-a3b}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - ${LLAMA_CTX_SIZE:-32768}
+      - --n-gpu-layers
+      - ${LLAMA_GPU_LAYERS:-99}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      # Loading a 30B GGUF from disk can take a few minutes.
+      start_period: 300s
+
+  codereview:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: codereview:latest
+    restart: unless-stopped
+    depends_on:
+      llama-server:
+        condition: service_healthy
+    environment:
+      CODEREVIEW_BASE_URL: http://llama-server:8080/v1
+      CODEREVIEW_MODEL: ${CODEREVIEW_MODEL:-qwen3-coder-30b-a3b}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      CODEREVIEW_REPO_CACHE_DIR: /var/cache/codereview
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - repo-cache:/var/cache/codereview
+    ports:
+      - "${CODEREVIEW_PORT:-3000}:3000"
+
+volumes:
+  repo-cache:

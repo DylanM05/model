@@ -13,17 +13,21 @@ import argparse
 import json
 import os
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx
+from jsonschema import ValidationError
 
 _TRAINING_SRC = Path(__file__).resolve().parents[1] / "training" / "src"
 if str(_TRAINING_SRC) not in sys.path:
     sys.path.insert(0, str(_TRAINING_SRC))
 
-from codereview_ml.diff_formatter import build_review_user_prompt, extract_diff_line_map
+from codereview_ml.diff_formatter import (
+    build_cross_file_user_prompt, build_file_review_user_prompt, build_review_user_prompt,
+    extract_diff_line_map, split_diff_by_file,
+)
 from codereview_ml.paths import load_system_prompt
 from codereview_ml.schema import CodeReviewOutput, Finding, parse_review_response
 
@@ -32,35 +36,25 @@ from codereview_ml.schema import CodeReviewOutput, Finding, parse_review_respons
 class CaseResult:
     case_id: str
     expect_findings: bool
-    schema_valid: bool
-    lines_grounded: bool
-    passed: bool
-    num_findings: int
     expected_issue_count: int
-    matched_issue_count: int
+    raw_response: str | list[str]
+    raw_json_valid: bool
+    schema_valid: bool = False
+    lines_grounded: bool = False
+    passed: bool = False
+    num_findings: int = 0
+    matched_issue_count: int = 0
+    exact_matches: int = 0
+    matches_tol3: int = 0
+    category_matches: int = 0
+    category_total: int = 0
+    grounded_findings: int = 0
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    summary: str | None = None
     error: str | None = None
-
-
-def _finding_matches_issue(
-    finding: Finding,
-    issue: dict[str, Any],
-    line_tolerance: int,
-) -> bool:
-    expected_file = str(issue.get("file") or "").strip()
-    if expected_file and finding.file != expected_file:
-        return False
-
-    start_line = issue.get("start_line")
-    end_line = issue.get("end_line", start_line)
-    if isinstance(start_line, int) and isinstance(end_line, int):
-        if not (start_line - line_tolerance <= finding.line <= end_line + line_tolerance):
-            return False
-
-    expected_categories = set(issue.get("categories") or [])
-    if expected_categories and finding.category not in expected_categories:
-        return False
-
-    return True
+    input_truncated: bool | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 def _extract_expected_issues(case: dict[str, Any]) -> list[dict[str, Any]]:
@@ -68,110 +62,222 @@ def _extract_expected_issues(case: dict[str, Any]) -> list[dict[str, Any]]:
         return list(case["expected_issues"])
     if not case.get("expect_findings"):
         return []
-    expected_lines = list(case.get("expected_lines") or [])
-    start_line = min(expected_lines) if expected_lines else None
-    end_line = max(expected_lines) if expected_lines else None
-    return [
-        {
-            "file": case.get("expected_file") or "",
-            "start_line": start_line,
-            "end_line": end_line,
-            "categories": case.get("expected_categories") or [],
-        }
-    ]
+    return [{
+        "file": case.get("expected_file"),
+        "lines": case.get("expected_lines") or [],
+        "categories": case.get("expected_categories") or [],
+    }]
 
 
-def score_output(case: dict[str, Any], raw_response: str, line_tolerance: int = 3) -> CaseResult:
-    """Score one model response against a single-issue or multi-issue benchmark case."""
-    case_id = str(case["id"])
-    expected_issues = _extract_expected_issues(case)
-    expect_findings = len(expected_issues) > 0
-    valid_line_map = extract_diff_line_map(case["diff"])
+def _distance(finding: Finding, issue: dict[str, Any]) -> int | None:
+    if issue.get("anchored") is False or finding.file != issue.get("file"):
+        return None
+    if "lines" in issue:
+        return min((abs(finding.line - n) for n in issue["lines"]), default=None)
+    start = issue.get("start_line")
+    if type(start) is not int or start < 1:
+        return None
+    end = issue.get("end_line") or start
+    return max(start - finding.line, finding.line - end, 0)
 
+
+def _match(findings: list[Finding], issues: list[dict], tolerance: int) -> dict[int, int]:
+    """Maximum cardinality matching via augmenting paths, preferring nearby lines."""
+    edges = []
+    for issue in issues:
+        candidates = sorted(
+            (distance, i) for i, finding in enumerate(findings)
+            if (distance := _distance(finding, issue)) is not None and distance <= tolerance
+        )
+        edges.append([i for _, i in candidates])
+    owners: dict[int, int] = {}
+
+    def assign(issue_id: int, seen: set[int]) -> bool:
+        for i in edges[issue_id]:
+            if i in seen:
+                continue
+            seen.add(i)
+            if i not in owners or assign(owners[i], seen):
+                owners[i] = issue_id
+                return True
+        return False
+
+    for issue_id in range(len(issues)):
+        assign(issue_id, set())
+    return owners
+
+
+def _raw_valid(raw: str) -> bool:
     try:
-        parsed: CodeReviewOutput = parse_review_response(raw_response)
-    except Exception as exc:
-        return CaseResult(
-            case_id=case_id,
-            expect_findings=expect_findings,
-            schema_valid=False,
-            lines_grounded=False,
-            passed=False,
-            num_findings=0,
-            expected_issue_count=len(expected_issues),
-            matched_issue_count=0,
-            error=f"parse/schema error: {exc}",
-        )
+        json.loads(raw)
+        return True
+    except ValueError:
+        return False
 
-    lines_grounded = True
-    for finding in parsed.findings:
-        file_lines = valid_line_map.get(finding.file)
-        if not file_lines or finding.line not in file_lines:
-            lines_grounded = False
-            break
 
-    if not expect_findings:
-        passed = len(parsed.findings) == 0
-        return CaseResult(
-            case_id=case_id,
-            expect_findings=False,
-            schema_valid=True,
-            lines_grounded=lines_grounded,
-            passed=passed,
-            num_findings=len(parsed.findings),
-            expected_issue_count=0,
-            matched_issue_count=0,
-            error=None if passed else f"false positive: reported {len(parsed.findings)} finding(s)",
-        )
-
-    matched = 0
-    for issue in expected_issues:
-        if any(_finding_matches_issue(f, issue, line_tolerance) for f in parsed.findings):
-            matched += 1
-
-    passed = (matched == len(expected_issues)) and lines_grounded
-    err = None
-    if not lines_grounded:
-        err = "one or more findings cited a file or line not present in the diff"
-    elif matched < len(expected_issues):
-        err = f"matched {matched}/{len(expected_issues)} expected issue(s)"
-
-    return CaseResult(
-        case_id=case_id,
-        expect_findings=True,
-        schema_valid=True,
-        lines_grounded=lines_grounded,
-        passed=passed,
-        num_findings=len(parsed.findings),
-        expected_issue_count=len(expected_issues),
-        matched_issue_count=matched,
-        error=err,
+def merge_reviews(reviews: list[CodeReviewOutput]) -> CodeReviewOutput:
+    unique = {}
+    for review in reviews:
+        for finding in review.findings:
+            unique.setdefault((finding.file, finding.line, finding.title), finding)
+    count = len(unique)
+    return CodeReviewOutput(
+        findings=list(unique.values()),
+        summary=f"Reported {count} finding{'s' if count != 1 else ''} across the reviewed changes.",
     )
 
 
-def summarize_results(results: list[CaseResult]) -> dict[str, Any]:
-    total = len(results)
-    schema_ok = sum(1 for r in results if r.schema_valid)
-    grounded_ok = sum(1 for r in results if r.schema_valid and r.lines_grounded)
+def score_output(case: dict[str, Any], raw_response: str | list[str], line_tolerance: int = 3) -> CaseResult:
+    """Require every call to validate before scoring a merged review."""
+    issues = _extract_expected_issues(case)
+    replies = [raw_response] if isinstance(raw_response, str) else raw_response
+    result = CaseResult(
+        case_id=str(case["id"]), expect_findings=bool(issues), expected_issue_count=len(issues),
+        raw_response=raw_response, raw_json_valid=bool(replies) and all(map(_raw_valid, replies)),
+    )
+    try:
+        if not replies:
+            raise ValueError("No review calls")
+        reviews = [parse_review_response(reply) for reply in replies]
+        parsed = reviews[0] if isinstance(raw_response, str) else merge_reviews(reviews)
+    except (ValueError, ValidationError) as exc:
+        result.error = f"parse/schema error: {exc}"
+        return result
 
+    result.schema_valid = True
+    result.summary = parsed.summary
+    result.findings = [finding.model_dump() for finding in parsed.findings]
+    result.num_findings = len(parsed.findings)
+    valid = extract_diff_line_map(case["diff"], default_file_path=case.get("file_path"))
+    grounded = [f for f in parsed.findings if f.line in valid.get(f.file, ())]
+    result.grounded_findings = len(grounded)
+    result.lines_grounded = len(grounded) == result.num_findings
+    matches = {tol: _match(grounded, issues, tol) for tol in {0, 3, line_tolerance}}
+    result.exact_matches = len(matches[0])
+    result.matches_tol3 = len(matches[3])
+    result.matched_issue_count = len(matches[line_tolerance])
+    for i, j in matches[line_tolerance].items():
+        issue = issues[j]
+        categories = issue.get("categories") or ([issue["category"]] if issue.get("category") else [])
+        if categories:
+            result.category_total += 1
+            result.category_matches += grounded[i].category in categories
+
+    if not issues and result.num_findings:
+        result.error = f"false positive: reported {result.num_findings} finding(s)"
+    elif not result.lines_grounded:
+        result.error = "one or more findings cited a file or line not present in the diff"
+    elif result.matched_issue_count < len(issues):
+        result.error = f"matched {result.matched_issue_count}/{len(issues)} expected issue(s)"
+    result.passed = result.error is None
+    return result
+
+
+def _rate(numerator: int, denominator: int) -> float | None:
+    return round(numerator / denominator, 4) if denominator else None
+
+
+def _summarize_metrics(results: list[CaseResult]) -> dict[str, Any]:
+    total = len(results)
     buggy = [r for r in results if r.expect_findings]
     clean = [r for r in results if not r.expect_findings]
-
-    total_expected_issues = sum(r.expected_issue_count for r in buggy)
-    total_matched_issues = sum(r.matched_issue_count for r in buggy)
-    false_positives = sum(1 for r in clean if not r.passed)
-
+    issues = sum(r.expected_issue_count for r in buggy)
+    emitted = sum(r.num_findings for r in results)
     return {
         "total_cases": total,
-        "schema_valid_rate": round(schema_ok / total, 4) if total else 0.0,
-        "line_grounded_rate": round(grounded_ok / total, 4) if total else 0.0,
-        "issue_recall": (
-            round(total_matched_issues / total_expected_issues, 4) if total_expected_issues else 0.0
+        "truncated_cases": sum(bool(r.input_truncated) for r in results),
+        "raw_json_valid_rate": _rate(sum(r.raw_json_valid for r in results), total),
+        "schema_valid_rate": _rate(sum(r.schema_valid for r in results), total),
+        "parse_failure_rate": _rate(sum(not r.schema_valid for r in results), total),
+        "line_grounded_rate": _rate(sum(r.lines_grounded for r in results), total),
+        "emitted_finding_grounding_rate": _rate(sum(r.grounded_findings for r in results), emitted),
+        "issue_recall": _rate(sum(r.matched_issue_count for r in buggy), issues),
+        "exact_issue_recall": _rate(sum(r.exact_matches for r in buggy), issues),
+        "issue_recall_tol3": _rate(sum(r.matches_tol3 for r in buggy), issues),
+        "category_agreement_rate": _rate(
+            sum(r.category_matches for r in buggy), sum(r.category_total for r in buggy)
         ),
-        "clean_false_positive_rate": round(false_positives / len(clean), 4) if clean else 0.0,
-        "overall_pass_rate": round(sum(1 for r in results if r.passed) / total, 4) if total else 0.0,
-        "cases": [asdict(r) for r in results],
+        "positive_empty_rate": _rate(sum(r.schema_valid and not r.num_findings for r in buggy), len(buggy)),
+        "clean_false_positive_rate": _rate(sum(r.num_findings > 0 for r in clean), len(clean)),
+        "overall_pass_rate": _rate(sum(r.passed for r in results), total),
     }
+
+
+def summarize_results(results: list[CaseResult]) -> dict[str, Any]:
+    summary = _summarize_metrics(results)
+    non_truncated = [r for r in results if not r.input_truncated]
+    if len(non_truncated) != len(results):
+        summary["non_truncated_summary"] = _summarize_metrics(non_truncated)
+    summary["cases"] = [asdict(r) for r in results]
+    return summary
+
+
+def filter_oracle_rules(case: dict[str, Any]) -> list[str] | None:
+    """Keep only repository rules explicitly referenced by this case's ground-truth issues."""
+    rules = case.get("repo_rules")
+    if not rules:
+        return rules
+    needed = {
+        str(issue.get("rule_name")).strip().lower()
+        for issue in _extract_expected_issues(case)
+        if issue.get("rule_name")
+    }
+    if not needed:
+        return []
+    matched = [
+        rule for rule in rules
+        if rule.split("|", 1)[0].strip().lower() in needed
+        or any(name in rule.lower() for name in needed)
+    ]
+    return matched
+
+
+def add_strategy_args(parser: argparse.ArgumentParser, token_flag: str) -> None:
+    parser.add_argument("--strategy", choices=("whole", "file-by-file"), default="whole")
+    parser.add_argument("--cross-file-pass", action="store_true")
+    parser.add_argument(
+        "--oracle-context",
+        action="store_true",
+        help="Headroom probe: filter repo_rules to only rules referenced by ground-truth issues.",
+    )
+    parser.add_argument(token_flag, type=int, dest="max_tokens")
+
+
+def parse_strategy_args(parser: argparse.ArgumentParser, argv: list[str] | None):
+    args = parser.parse_args(argv)
+    if args.max_tokens is None:
+        args.max_tokens = 3072 if args.strategy == "whole" else 1536
+    if args.max_tokens < 1:
+        parser.error("Output token budget must be positive")
+    if args.cross_file_pass and args.strategy != "file-by-file":
+        parser.error("--cross-file-pass requires --strategy file-by-file")
+    return args
+
+
+def review_prompts(
+    case: dict,
+    strategy: str,
+    cross_file_pass: bool,
+    *,
+    oracle_context: bool = False,
+) -> list[str]:
+    context = {key: case.get(key) for key in ("pr_title", "language", "repo_rules", "repo_context")}
+    if oracle_context:
+        context["repo_rules"] = filter_oracle_rules(case)
+    diff = case["diff"]
+    if strategy == "whole":
+        return [build_review_user_prompt(diff, default_file_path=case.get("file_path"), **context)]
+    sections = [(path or case.get("file_path", ""), text) for path, text in split_diff_by_file(diff)]
+    manifest = [path for path, _ in sections]
+    prompts = [
+        build_file_review_user_prompt(text, file_path=path, changed_files=manifest, **context)
+        for path, text in sections
+    ]
+    if cross_file_pass and len(sections) >= 2:
+        prompts.append(build_cross_file_user_prompt(
+            diff, changed_files=manifest, default_file_path=case.get("file_path"), **context
+        ))
+    return prompts
 
 
 def query_openai_compatible(
@@ -216,7 +322,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--model", default="qwen3-coder-30b-a3b")
     parser.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY", ""))
     parser.add_argument("--temperature", type=float, default=0.0)
-    parser.add_argument("--max-tokens", type=int, default=2048)
+    add_strategy_args(parser, "--max-tokens")
     parser.add_argument("--timeout", type=float, default=180.0)
     parser.add_argument("--report-out", type=Path, default=None)
     parser.add_argument(
@@ -224,7 +330,7 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Validate cases and print formatted prompts without calling a model endpoint.",
     )
-    args = parser.parse_args(argv)
+    args = parse_strategy_args(parser, argv)
 
     cases = [
         json.loads(line)
@@ -233,43 +339,26 @@ def main(argv: list[str] | None = None) -> None:
     ]
     system_prompt = load_system_prompt()
 
-    if args.dry_run:
-        for case in cases:
-            user_prompt = build_review_user_prompt(
-                case["diff"],
-                pr_title=case.get("pr_title"),
-                language=case.get("language"),
-                repo_rules=case.get("repo_rules"),
-                repo_context=case.get("repo_context"),
-            )
-            line_map = extract_diff_line_map(case["diff"])
-            issues = _extract_expected_issues(case)
-            print(
-                f"[{case['id']}] expected_issues={len(issues)} "
-                f"files={list(line_map.keys())} prompt_chars={len(user_prompt)}"
-            )
-        return
-
     results: list[CaseResult] = []
     for case in cases:
-        user_prompt = build_review_user_prompt(
-            case["diff"],
-            pr_title=case.get("pr_title"),
-            language=case.get("language"),
-            repo_rules=case.get("repo_rules"),
-            repo_context=case.get("repo_context"),
+        prompts = review_prompts(
+            case, args.strategy, args.cross_file_pass, oracle_context=args.oracle_context
         )
-        raw = query_openai_compatible(
-            base_url=args.base_url,
-            model=args.model,
-            api_key=args.api_key,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            temperature=args.temperature,
-            max_tokens=args.max_tokens,
-            timeout_s=args.timeout,
-        )
-        result = score_output(case, raw)
+        if args.dry_run:
+            print(
+                f"[{case['id']}] expected_issues={len(_extract_expected_issues(case))} "
+                f"files={list(extract_diff_line_map(case['diff']))} prompt_chars={list(map(len, prompts))}"
+            )
+            continue
+        replies = [
+            query_openai_compatible(
+                base_url=args.base_url, model=args.model, api_key=args.api_key,
+                system_prompt=system_prompt, user_prompt=prompt, temperature=args.temperature,
+                max_tokens=args.max_tokens, timeout_s=args.timeout,
+            )
+            for prompt in prompts
+        ]
+        result = score_output(case, replies[0] if args.strategy == "whole" else replies)
         status = "PASS" if result.passed else "FAIL"
         print(
             f"[{status}] {result.case_id} "
@@ -278,6 +367,8 @@ def main(argv: list[str] | None = None) -> None:
         )
         results.append(result)
 
+    if args.dry_run:
+        return
     summary = summarize_results(results)
     print("\nSummary:")
     print(json.dumps({k: v for k, v in summary.items() if k != "cases"}, indent=2))
