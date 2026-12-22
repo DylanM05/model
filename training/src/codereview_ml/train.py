@@ -167,6 +167,11 @@ def run_training(
         eval_steps=int(train_cfg.get("eval_steps", 100)) if has_val else None,
         save_strategy="steps",
         save_steps=int(train_cfg.get("save_steps", 200)),
+        save_total_limit=(
+            int(train_cfg["save_total_limit"])
+            if train_cfg.get("save_total_limit") is not None
+            else None
+        ),
         bf16=use_bf16,
         fp16=not use_bf16,
         optim=str(train_cfg.get("optim", "adamw_8bit")),
