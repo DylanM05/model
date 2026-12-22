@@ -12,6 +12,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
+import statistics
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -55,6 +57,9 @@ class CaseResult:
     input_truncated: bool | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    calls_total: int = 0
+    calls_valid: int = 0
+    resilient_matched_issues: int = 0
 
 
 def _extract_expected_issues(case: dict[str, Any]) -> list[dict[str, Any]]:
@@ -128,31 +133,43 @@ def merge_reviews(reviews: list[CodeReviewOutput]) -> CodeReviewOutput:
 
 
 def score_output(case: dict[str, Any], raw_response: str | list[str], line_tolerance: int = 3) -> CaseResult:
-    """Require every call to validate before scoring a merged review."""
+    """Keep strict scoring all-or-nothing and measure recall from valid calls separately."""
     issues = _extract_expected_issues(case)
     replies = [raw_response] if isinstance(raw_response, str) else raw_response
     result = CaseResult(
         case_id=str(case["id"]), expect_findings=bool(issues), expected_issue_count=len(issues),
         raw_response=raw_response, raw_json_valid=bool(replies) and all(map(_raw_valid, replies)),
     )
-    try:
-        if not replies:
-            raise ValueError("No review calls")
-        reviews = [parse_review_response(reply) for reply in replies]
-        parsed = reviews[0] if isinstance(raw_response, str) else merge_reviews(reviews)
-    except (ValueError, ValidationError) as exc:
-        result.error = f"parse/schema error: {exc}"
+    result.calls_total = len(replies)
+    reviews = []
+    for reply in replies:
+        try:
+            reviews.append(parse_review_response(reply))
+        except (ValueError, ValidationError) as exc:
+            if result.error is None:
+                result.error = f"parse/schema error: {exc}"
+    result.calls_valid = len(reviews)
+    if not reviews:
+        result.error = result.error or "parse/schema error: No review calls"
+        return result
+
+    parsed = reviews[0] if isinstance(raw_response, str) else merge_reviews(reviews)
+    valid = extract_diff_line_map(case["diff"], default_file_path=case.get("file_path"))
+    grounded = [f for f in parsed.findings if f.line in valid.get(f.file, ())]
+    matches_at_tolerance = _match(grounded, issues, line_tolerance)
+    result.resilient_matched_issues = len(matches_at_tolerance)
+    if result.calls_valid != result.calls_total:
         return result
 
     result.schema_valid = True
     result.summary = parsed.summary
     result.findings = [finding.model_dump() for finding in parsed.findings]
     result.num_findings = len(parsed.findings)
-    valid = extract_diff_line_map(case["diff"], default_file_path=case.get("file_path"))
-    grounded = [f for f in parsed.findings if f.line in valid.get(f.file, ())]
     result.grounded_findings = len(grounded)
     result.lines_grounded = len(grounded) == result.num_findings
-    matches = {tol: _match(grounded, issues, tol) for tol in {0, 3, line_tolerance}}
+    matches = {line_tolerance: matches_at_tolerance}
+    for tol in {0, 3} - matches.keys():
+        matches[tol] = _match(grounded, issues, tol)
     result.exact_matches = len(matches[0])
     result.matches_tol3 = len(matches[3])
     result.matched_issue_count = len(matches[line_tolerance])
@@ -188,10 +205,14 @@ def _summarize_metrics(results: list[CaseResult]) -> dict[str, Any]:
         "truncated_cases": sum(bool(r.input_truncated) for r in results),
         "raw_json_valid_rate": _rate(sum(r.raw_json_valid for r in results), total),
         "schema_valid_rate": _rate(sum(r.schema_valid for r in results), total),
+        "per_call_schema_valid_rate": _rate(
+            sum(r.calls_valid for r in results), sum(r.calls_total for r in results)
+        ),
         "parse_failure_rate": _rate(sum(not r.schema_valid for r in results), total),
         "line_grounded_rate": _rate(sum(r.lines_grounded for r in results), total),
         "emitted_finding_grounding_rate": _rate(sum(r.grounded_findings for r in results), emitted),
         "issue_recall": _rate(sum(r.matched_issue_count for r in buggy), issues),
+        "resilient_issue_recall": _rate(sum(r.resilient_matched_issues for r in buggy), issues),
         "exact_issue_recall": _rate(sum(r.exact_matches for r in buggy), issues),
         "issue_recall_tol3": _rate(sum(r.matches_tol3 for r in buggy), issues),
         "category_agreement_rate": _rate(
@@ -210,6 +231,49 @@ def summarize_results(results: list[CaseResult]) -> dict[str, Any]:
         summary["non_truncated_summary"] = _summarize_metrics(non_truncated)
     summary["cases"] = [asdict(r) for r in results]
     return summary
+
+
+def paired_pr_bootstrap(base_cases, cand_cases, n_boot=2000, seed=42) -> dict:
+    """Paired percentile CI for strict micro recall, resampling whole PRs.
+
+    Accept CaseResults or report rows. Each case represents one PR unless multiple
+    rows explicitly share a pr_id. Clean PRs contribute no recall denominator.
+    """
+    def index(rows):
+        by_id = {}
+        for row in rows:
+            if isinstance(row, CaseResult):
+                row = vars(row)
+            key = row["case_id"]
+            total, matched = row["expected_issue_count"], row["matched_issue_count"]
+            if key in by_id or not 0 <= matched <= total:
+                raise ValueError(f"Duplicate or invalid result: {key}")
+            by_id[key] = (row.get("pr_id", key), total, matched)
+        return by_id
+
+    base, cand = index(base_cases), index(cand_cases)
+    if base.keys() != cand.keys() or n_boot < 2:
+        raise ValueError("Require identical case IDs and at least two bootstrap samples")
+    clusters = {}
+    for key in sorted(base):
+        pr, total, matched = base[key]
+        if cand[key][:2] != (pr, total):
+            raise ValueError(f"Different PR or issue denominator for {key}")
+        if total:
+            count, diff = clusters.get(pr, (0, 0))
+            clusters[pr] = (count + total, diff + cand[key][2] - matched)
+    if not clusters:
+        raise ValueError("Recall requires at least one expected issue")
+
+    def delta(sample):
+        return sum(d for _, d in sample) / sum(n for n, _ in sample)
+
+    rng = random.Random(seed)
+    prs = list(clusters.values())
+    draws = [delta(rng.choices(prs, k=len(prs))) for _ in range(n_boot)]
+    bounds = statistics.quantiles(draws, n=40, method="inclusive")
+    return {"delta_recall": delta(prs), "ci_low": bounds[0], "ci_high": bounds[-1],
+            "positive_lower_bound": bounds[0] > 0}
 
 
 def filter_oracle_rules(case: dict[str, Any]) -> list[str] | None:

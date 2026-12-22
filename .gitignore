@@ -8,7 +8,12 @@ dist/
 build/
 
 # Datasets, checkpoints, and model weights
-data/
+data/*
+!data/pilot_v2/
+data/pilot_v2/*
+!data/pilot_v2/train.jsonl
+!data/pilot_v2/val.jsonl
+!data/pilot_v2/audit_report.json
 outputs/
 *.gguf
 *.safetensors

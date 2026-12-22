@@ -1,0 +1,190 @@
+{
+  "failures": [],
+  "overlap": {
+    "diff_hash": [],
+    "repo_family": []
+  },
+  "passed": true,
+  "train": {
+    "added": 752,
+    "calls": 800,
+    "categories": {
+      "bug": 276,
+      "correctness": 243,
+      "maintainability": 48,
+      "performance": 57,
+      "security": 128
+    },
+    "complete_provenance": 800,
+    "cross_file_calls": 240,
+    "empty_calls": 208,
+    "empty_rate": 0.26,
+    "ending_gap": 0.014779,
+    "errors": [],
+    "file_calls": 560,
+    "final_plus_rate": {
+      "clean": 0.5,
+      "positive": 0.5
+    },
+    "findings": 752,
+    "gates": {
+      "categories": true,
+      "chat_and_schema": true,
+      "clean": true,
+      "count": true,
+      "diff_lengths": true,
+      "endings": true,
+      "grounding": true,
+      "multiplicity": true,
+      "openings": true,
+      "prompts": true,
+      "provenance": true,
+      "qodo": true,
+      "quartiles": true,
+      "repo_map": true,
+      "rules": true,
+      "size": true,
+      "strata": true,
+      "terminal": true,
+      "trailing": true
+    },
+    "grounded": 752,
+    "max_chars": 5650,
+    "max_opening_rates": {
+      "comment": 0.022606,
+      "summary": 0.0125,
+      "title": 0.017287
+    },
+    "max_summary_chars": 151,
+    "mean_diff_chars": {
+      "clean": 590.471154,
+      "positive": 605.596284
+    },
+    "multi_calls": 152,
+    "multi_rate": 0.256757,
+    "plus_ending_rate": {
+      "clean": 0.406863,
+      "positive": 0.421642
+    },
+    "positive_calls": 592,
+    "qodo": [],
+    "quartiles": [
+      190,
+      187,
+      196,
+      179
+    ],
+    "repo_families": 592,
+    "repo_map_calls": 240,
+    "rules_by_stratum": {
+      "clean": 88,
+      "contract": 80,
+      "regression": 140,
+      "rule": 80,
+      "security": 52
+    },
+    "strata": {
+      "clean": 176,
+      "contract": 160,
+      "regression": 280,
+      "rule": 80,
+      "security": 104
+    },
+    "terminal": 0,
+    "terminal_rate": 0.0,
+    "trailing_3_to_18": 752,
+    "unique_diffs": 768,
+    "valid_outputs": 800
+  },
+  "val": {
+    "added": 94,
+    "calls": 100,
+    "categories": {
+      "bug": 34,
+      "correctness": 30,
+      "maintainability": 6,
+      "performance": 8,
+      "security": 16
+    },
+    "complete_provenance": 100,
+    "cross_file_calls": 30,
+    "empty_calls": 26,
+    "empty_rate": 0.26,
+    "ending_gap": 0.045063,
+    "errors": [],
+    "file_calls": 70,
+    "final_plus_rate": {
+      "clean": 0.5,
+      "positive": 0.5
+    },
+    "findings": 94,
+    "gates": {
+      "categories": true,
+      "chat_and_schema": true,
+      "clean": true,
+      "count": true,
+      "diff_lengths": true,
+      "endings": true,
+      "grounding": true,
+      "multiplicity": true,
+      "openings": true,
+      "prompts": true,
+      "provenance": true,
+      "qodo": true,
+      "quartiles": true,
+      "repo_map": true,
+      "rules": true,
+      "size": true,
+      "strata": true,
+      "terminal": true,
+      "trailing": true
+    },
+    "grounded": 94,
+    "max_chars": 5748,
+    "max_opening_rates": {
+      "comment": 0.031915,
+      "summary": 0.05,
+      "title": 0.021277
+    },
+    "max_summary_chars": 142,
+    "mean_diff_chars": {
+      "clean": 619.692308,
+      "positive": 633.216216
+    },
+    "multi_calls": 19,
+    "multi_rate": 0.256757,
+    "plus_ending_rate": {
+      "clean": 0.365385,
+      "positive": 0.410448
+    },
+    "positive_calls": 74,
+    "qodo": [],
+    "quartiles": [
+      24,
+      20,
+      26,
+      24
+    ],
+    "repo_families": 74,
+    "repo_map_calls": 30,
+    "rules_by_stratum": {
+      "clean": 10,
+      "contract": 10,
+      "regression": 17,
+      "rule": 10,
+      "security": 6
+    },
+    "strata": {
+      "clean": 22,
+      "contract": 20,
+      "regression": 35,
+      "rule": 10,
+      "security": 13
+    },
+    "terminal": 0,
+    "terminal_rate": 0.0,
+    "trailing_3_to_18": 94,
+    "unique_diffs": 96,
+    "valid_outputs": 100
+  }
+}
