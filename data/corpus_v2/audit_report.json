@@ -1,0 +1,319 @@
+{
+  "excluded_overlap": {
+    "diff_hash": [],
+    "repo_family": [],
+    "source_repo": []
+  },
+  "failures": [],
+  "missing_references": [],
+  "overlap": {
+    "diff_hash": [],
+    "repo_family": [],
+    "source_repo": []
+  },
+  "passed": true,
+  "references": [
+    "data/pilot_v2/train.jsonl",
+    "data/pilot_v2/val.jsonl",
+    "eval/pilot_panel_v2.jsonl",
+    "eval/counterfactual_probes_v2.jsonl",
+    "eval/sample_cases.jsonl",
+    "data/eval/qodo_dev.jsonl",
+    "data/eval/qodo_release.jsonl"
+  ],
+  "train": {
+    "added": 2590,
+    "calls": 3000,
+    "categories": {
+      "bug": 726,
+      "correctness": 1027,
+      "maintainability": 240,
+      "performance": 117,
+      "security": 480
+    },
+    "clean": 960,
+    "compatible": 160,
+    "complete_provenance": 3000,
+    "cross_file": 900,
+    "cross_maps": 900,
+    "empty_rate": 0.32,
+    "ending_gap": 0.003259,
+    "errors": [],
+    "file_calls": 2100,
+    "file_maps": 946,
+    "final_gap": 0.00815,
+    "final_plus_rate": {
+      "clean": 0.013542,
+      "positive": 0.005392
+    },
+    "findings": 2590,
+    "gates": {
+      "clean": true,
+      "count": true,
+      "cross_file": true,
+      "duplicate_diffs_only_for_rules": true,
+      "endings": true,
+      "file_map": true,
+      "grounding": true,
+      "language_clean": true,
+      "language_total": true,
+      "licenses": true,
+      "multi_hunk": true,
+      "multiplicity": true,
+      "oss_coverage": true,
+      "oss_share": true,
+      "provenance": true,
+      "qodo": true,
+      "quartiles": true,
+      "repo_map": true,
+      "rules": true,
+      "schema_and_wire": true,
+      "size": true,
+      "strata": true,
+      "terminal": true,
+      "twins": true
+    },
+    "grounded": 2590,
+    "language_clean": {
+      "Go": 240,
+      "Python": 240,
+      "Rust": 240,
+      "TypeScript": 240
+    },
+    "language_total": {
+      "Go": 750,
+      "Python": 750,
+      "Rust": 750,
+      "TypeScript": 750
+    },
+    "licenses": {
+      "MIT": 800
+    },
+    "max_answer_bytes": 930,
+    "max_chars": 7798,
+    "max_message_bytes": 7108,
+    "max_summary_chars": 138,
+    "mean_diff_chars": {
+      "clean": 1441.789583,
+      "positive": 1541.791667
+    },
+    "multi": 550,
+    "multi_hunk": 2731,
+    "multi_rate": 0.269608,
+    "multi_regression": 250,
+    "oss_clean_multi_hunk": {
+      "Go": 80,
+      "Python": 80,
+      "Rust": 80,
+      "TypeScript": 80
+    },
+    "oss_commits": 309,
+    "oss_regressions": {
+      "Go": 40,
+      "Python": 40,
+      "Rust": 40,
+      "TypeScript": 40
+    },
+    "oss_rule_positives": {
+      "Go": 40,
+      "Python": 40,
+      "Rust": 40,
+      "TypeScript": 40
+    },
+    "plus_ending_rate": {
+      "clean": 0.0052,
+      "positive": 0.001941
+    },
+    "positive": 2040,
+    "qodo": 0,
+    "quartile_rates": [
+      0.250579,
+      0.250193,
+      0.254054,
+      0.245174
+    ],
+    "quartiles": [
+      649,
+      648,
+      658,
+      635
+    ],
+    "regression_multi_rate": 0.277778,
+    "repair_pairs": 400,
+    "repo_families": 1724,
+    "repos": {
+      "gofiber/fiber": 200,
+      "pytest-dev/pytest": 200,
+      "tokio-rs/tokio": 200,
+      "vitejs/vite": 200
+    },
+    "rule_modes": {
+      "compliant": 40,
+      "off": 200,
+      "on": 240
+    },
+    "sources": {
+      "oss": 800,
+      "programmatic": 2200
+    },
+    "strata": {
+      "clean": 720,
+      "contract": 540,
+      "regression": 900,
+      "rule": 480,
+      "security": 360
+    },
+    "terminal": 0,
+    "terminal_rate": 0.0,
+    "unique_diffs": 2800,
+    "valid_outputs": 3000
+  },
+  "val": {
+    "added": 259,
+    "calls": 300,
+    "categories": {
+      "bug": 65,
+      "correctness": 105,
+      "maintainability": 24,
+      "performance": 17,
+      "security": 48
+    },
+    "clean": 96,
+    "compatible": 16,
+    "complete_provenance": 300,
+    "cross_file": 90,
+    "cross_maps": 90,
+    "empty_rate": 0.32,
+    "ending_gap": 0.0,
+    "errors": [],
+    "file_calls": 210,
+    "file_maps": 94,
+    "final_gap": 0.0,
+    "final_plus_rate": {
+      "clean": 0.0,
+      "positive": 0.0
+    },
+    "findings": 259,
+    "gates": {
+      "clean": true,
+      "count": true,
+      "cross_file": true,
+      "duplicate_diffs_only_for_rules": true,
+      "endings": true,
+      "file_map": true,
+      "grounding": true,
+      "language_clean": true,
+      "language_total": true,
+      "licenses": true,
+      "multi_hunk": true,
+      "multiplicity": true,
+      "oss_coverage": true,
+      "oss_share": true,
+      "provenance": true,
+      "qodo": true,
+      "quartiles": true,
+      "repo_map": true,
+      "rules": true,
+      "schema_and_wire": true,
+      "size": true,
+      "strata": true,
+      "terminal": true,
+      "twins": true
+    },
+    "grounded": 259,
+    "language_clean": {
+      "Go": 24,
+      "Python": 24,
+      "Rust": 24,
+      "TypeScript": 24
+    },
+    "language_total": {
+      "Go": 75,
+      "Python": 75,
+      "Rust": 75,
+      "TypeScript": 75
+    },
+    "licenses": {
+      "BSD-3-Clause": 20,
+      "MIT": 60
+    },
+    "max_answer_bytes": 878,
+    "max_chars": 7373,
+    "max_message_bytes": 6689,
+    "max_summary_chars": 127,
+    "mean_diff_chars": {
+      "clean": 1351.96875,
+      "positive": 1556.014706
+    },
+    "multi": 55,
+    "multi_hunk": 274,
+    "multi_rate": 0.269608,
+    "multi_regression": 25,
+    "oss_clean_multi_hunk": {
+      "Go": 8,
+      "Python": 8,
+      "Rust": 8,
+      "TypeScript": 8
+    },
+    "oss_commits": 44,
+    "oss_regressions": {
+      "Go": 4,
+      "Python": 4,
+      "Rust": 4,
+      "TypeScript": 4
+    },
+    "oss_rule_positives": {
+      "Go": 4,
+      "Python": 4,
+      "Rust": 4,
+      "TypeScript": 4
+    },
+    "plus_ending_rate": {
+      "clean": 0.0,
+      "positive": 0.0
+    },
+    "positive": 204,
+    "qodo": 0,
+    "quartile_rates": [
+      0.258687,
+      0.247104,
+      0.262548,
+      0.23166
+    ],
+    "quartiles": [
+      67,
+      64,
+      68,
+      60
+    ],
+    "regression_multi_rate": 0.277778,
+    "repair_pairs": 40,
+    "repo_families": 176,
+    "repos": {
+      "gin-gonic/gin": 20,
+      "pallets/flask": 20,
+      "tokio-rs/axum": 20,
+      "vuejs/core": 20
+    },
+    "rule_modes": {
+      "compliant": 4,
+      "off": 20,
+      "on": 24
+    },
+    "sources": {
+      "oss": 80,
+      "programmatic": 220
+    },
+    "strata": {
+      "clean": 72,
+      "contract": 54,
+      "regression": 90,
+      "rule": 48,
+      "security": 36
+    },
+    "terminal": 0,
+    "terminal_rate": 0.0,
+    "unique_diffs": 280,
+    "valid_outputs": 300
+  }
+}

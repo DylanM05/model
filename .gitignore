@@ -9,6 +9,12 @@ build/
 
 # Datasets, checkpoints, and model weights
 data/*
+!data/corpus_v2/
+data/corpus_v2/*
+!data/corpus_v2/train.jsonl
+!data/corpus_v2/val.jsonl
+!data/corpus_v2/audit_report.json
+!data/corpus_v2/licenses.json
 !data/pilot_v2/
 data/pilot_v2/*
 !data/pilot_v2/train.jsonl
