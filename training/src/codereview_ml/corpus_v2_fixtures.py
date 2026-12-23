@@ -403,6 +403,7 @@ POLICIES = [
     ("tests", "assertion", "legacy_assert", "suite_assert", "Use suite_assert for all new test checks."),
     ("worker", "pause", "blocking_sleep", "schedule_wakeup", "Workers must schedule a wakeup instead of blocking_sleep."),
     ("config", "lookup", "read_env", "read_settings", "Read configuration through read_settings, never read_env."),
+    ("auth", "authorize", "trust_claim", "verify_claim", "Verify claims with verify_claim. Never use trust_claim."),
     ("queue", "update", "global_lock", "partition_lock", "Queue updates must acquire a partition lock, never a global lock."),
     ("gateway", "publish", "send_direct", "send_outbox", "Gateway publishers must use the outbox instead of send_direct."),
     ("cache", "store", "write_forever", "write_with_ttl", "Cache entries require a TTL. Do not use write_forever."),
@@ -494,7 +495,7 @@ def region(patch, helpers, code, anchor, q, rng, compact):
     return first + anchor
 
 
-def fixture(ext, noun, module, kind, specs, n, mode, seed, trials, family, start):
+def fixture(ext, noun, module, kind, specs, n, mode, seed, trials, family, start, *, single_contract=False):
     rng = random.Random(seed)
     fixed = mode in ("fixed", "off", "compliant")
     policy = None
@@ -556,6 +557,9 @@ def fixture(ext, noun, module, kind, specs, n, mode, seed, trials, family, start
     for path, code in files.items():
         if parser(ext).parse(code.encode()).root_node.has_error:
             raise ValueError((path, code))
+    # The unchanged provider remains indexed by codereview context.
+    if single_contract:
+        patches = [target]
     patch = "".join("\n".join(p.diff) + "\n" for p in patches)
     subject = " and ".join(names)
     if fixed:
@@ -578,6 +582,10 @@ def fixture(ext, noun, module, kind, specs, n, mode, seed, trials, family, start
                 verification=engine + ":" + ",".join(keys))
     if kind == "rule":
         meta["policy"] = specs[0][-1]
+        meta["rule_type"] = {"telemetry": "logging", "tests": "test", "auth": "security",
+                             "config": "config"}.get(folder, "call")
+    if kind == "contract":
+        meta["contract_symbols"] = [f"encode_{noun}_{key}" for key in keys]
     return Change(patch, files, meta, findings, summary, policy)
 
 

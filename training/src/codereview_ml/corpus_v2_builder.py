@@ -17,8 +17,10 @@ from .corpus_v2_fixtures import (
     DOMAINS, IDIOMS, MODULES, POLICIES, REGRESSION, SECURITY, Trials, contracts, fixture,
 )
 from .audit_pilot_v2 import parse_diff
-from .corpus_v2_sources import LANG, ORIGINS, digest, mine
-from .diff_formatter import annotate_unified_diff, build_cross_file_user_prompt, build_file_review_user_prompt
+from .corpus_v2_sources import LANG, ORIGINS, OSS_CONTRACTS, digest, mine
+from .diff_formatter import (
+    annotate_unified_diff, build_cross_file_user_prompt, build_file_review_user_prompt, split_diff_by_file,
+)
 from .paths import load_system_prompt, repo_root
 from .pilot_v2_builder import RULES, repo_context, serialize
 
@@ -28,35 +30,53 @@ CACHE = repo_root() / "data/corpus_sources"
 
 def generated(split, ext, block, rng, trials, positions):
     index = list(LANG).index(ext)
-    n_reg = 18 + (block + index) % 2
+    # Each 75-call language block has 20 upstream calls and 55 fixtures.
+    # Rotate the fractional quotas so the four blocks sum to 54 contracts,
+    # 90 cross-file prompts and exactly 72 clean targets per 300 calls.
+    slot = (index + block) % 4
+    extra_clean = int(block % 5 != 4 and slot == 3)
+    n_contract = 13 + slot % 2
+    cross_contract = 6 + (slot != 0)
+    # Trade two cross-file repairs for positives per five blocks.
+    # At validation scale 22/90 is the nearest integer to 24%.
+    swap = int(block % 5 == 1 and slot % 2 == 1)
+    cross_reg = 6 + (slot == 0) + swap
+    # Each pair of real single/cross contracts replaces two fixture twins.
+    real = int(2 * block < len(OSS_CONTRACTS.get(ORIGINS[split][ext].repo, ())))
     serial = 0
-    for kind, count, cross, twins, multi, choices in [
-        ("regression", n_reg, 3, 4, 6 + (index == block % 4), REGRESSION),
-        ("contract", 32 - n_reg, 32 - n_reg, 4, 4 + index % 2, ()),
-        ("security", 9, 2, 2, 3, SECURITY),
-        ("rule", 2, 0, 2, 0, POLICIES),
+    # kind, positive count, cross-file positives, cross/file repairs, multi-finding count
+    for kind, count, cross, cross_fixed, file_fixed, multi in [
+        ("regression", 28 - n_contract - extra_clean + 2*real, cross_reg, 2, 2 + extra_clean + 2*real, 7),
+        ("contract", n_contract - 2*real, cross_contract - real, 2-real, 2-real, 5),
+        ("security", 9, 4, 1 + slot % 2 - swap, 2 - slot % 2 + swap, 4),
+        ("rule", 5, 0, 0, 0, 0),
     ]:
         order = list(range(count))
         rng.shuffle(order)
         for i in range(count):
             serial += 1
-            pool = contracts(kind) if i < cross else choices
-            specs = rng.sample(pool, 1 + (order[i] < multi))
-            if kind == "regression" and i - cross in (0, 1):
-                specs[0] = IDIOMS[ext][i-cross]
             modes = ["bad"]
             if kind == "rule":
-                specs = [POLICIES[(block * 2 + i + index * 2) % len(POLICIES)]]
-                modes = ["on", "off" if i == 0 else "compliant"]
-            elif (i if kind == "contract" else i - cross) in range(twins):
-                modes.append("fixed")
+                specs = [POLICIES[(block * 5 + i + index * 2) % len(POLICIES)]]
+                modes = ["on"]
+                if i < 2:
+                    modes.append("off" if i == 0 else "compliant")
+            else:
+                pool = contracts(kind) if kind == "contract" or i < cross else (
+                    SECURITY if kind == "security" else REGRESSION)
+                specs = rng.sample(pool, 1 + (order[i] < multi))
+                if kind == "regression" and i - cross in (0, 1):
+                    specs[0] = IDIOMS[ext][i-cross]
+                if i < cross_fixed or cross <= i < cross + file_fixed:
+                    modes.append("fixed")
             noun, module = rng.choice(DOMAINS[split]), rng.choice(MODULES)
             family = f"fixture/{noun}/{module}/{ext}/{block}/{serial}"
             n, seed = rng.randint(8, 96), rng.getrandbits(64)
             # Compensate for fixed upstream anchors without editing their context.
             start = min(range(4), key=lambda q: sum(positions[(q+j) % 4] for j in range(len(specs))))
             positions.update((start+j) % 4 for j in range(len(specs)))
-            yield [fixture(ext, noun, module, kind, specs, n, mode, seed, trials, family, start)
+            yield [fixture(ext, noun, module, kind, specs, n, mode, seed, trials, family, start,
+                           single_contract=kind == "contract" and i >= cross)
                    for mode in modes]
 
 
@@ -73,9 +93,10 @@ def render_group(task):
     pos = rng.randint(0, count)
     rows = []
     for change in group:
-        paths = list(change.files)
+        paths = [path for path, _ in split_diff_by_file(change.patch)]
         cross = len(paths) > 1
-        ctx = repo_context(change.files, change.patch).strip() if context or cross else None
+        include_map = context or cross or change.meta.get("contract_symbols")
+        ctx = repo_context(change.files, change.patch).strip() if include_map else None
         rules = distractors.copy()
         if change.policy:
             rules.insert(pos, change.policy)
@@ -93,6 +114,33 @@ def render_group(task):
     return rows
 
 
+def select_maps(groups):
+    """Assign maps to 45% of each file label, keeping all twins together."""
+    files = [g for g in groups if len(split_diff_by_file(g[0].patch)) == 1]
+    mapped = [g for g in files if g[0].meta.get("contract_symbols")]
+    optional = [g for g in files if not g[0].meta.get("contract_symbols")]
+    pairs = [g for g in optional if len(g) == 2]
+    quota = {}
+    singles = {}
+    def count(batch, clean):
+        return sum((not c.findings) == clean for group in batch for c in group)
+
+    for clean in (True, False):
+        quota[clean] = round(.45 * count(files, clean)) - count(mapped, clean)
+        singles[clean] = [g for g in optional if len(g) == 1 and (not g[0].findings) == clean]
+    # Leave approximately 45% of the unpaired clean examples mapped too.
+    take = min(len(pairs), quota[True] - round(.45 * len(singles[True])))
+    if take < 0:
+        raise ValueError("Required maps exceed the clean quota")
+    mapped.extend(pairs[:take])
+    for clean in (True, False):
+        need = quota[clean] - take
+        if not 0 <= need <= len(singles[clean]):
+            raise ValueError("Insufficient file examples for map quota")
+        mapped.extend(singles[clean][:need])
+    return {id(g) for g in mapped}
+
+
 def build(output_dir=DATA, *, seed=42, cache=CACHE, train_blocks=10, val_blocks=1):
     notices = {}
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -101,7 +149,9 @@ def build(output_dir=DATA, *, seed=42, cache=CACHE, train_blocks=10, val_blocks=
         trials = Trials()
         tasks = []
         for ext, origin in ORIGINS[split].items():
-            groups = mine(origin, cache, ext, blocks, notices, rng)
+            index = list(LANG).index(ext)
+            extra = sum(b % 5 != 4 and (index + b) % 4 == 3 for b in range(blocks))
+            groups = mine(origin, cache, ext, blocks, notices, rng, extra)
             positions = Counter()
             for group in groups:
                 for change in group:
@@ -113,13 +163,9 @@ def build(output_dir=DATA, *, seed=42, cache=CACHE, train_blocks=10, val_blocks=
             for block in range(blocks):
                 groups.extend(generated(split, ext, block, rng, trials, positions))
             rng.shuffle(groups)
-            files = sum(len(g) for g in groups if len(g[0].files) == 1)
-            budget = round(.45 * files)
+            selected = select_maps(groups)
             for group in groups:
-                ctx = len(group[0].files) == 1 and budget > 0
-                if ctx:
-                    budget -= len(group)
-                tasks.append((group, split, ext, ctx, rng.getrandbits(64)))
+                tasks.append((group, split, ext, id(group) in selected, rng.getrandbits(64)))
         print(f"{split}: checking native witnesses", flush=True)
         trials.run()
         print(f"{split}: generating serving context", flush=True)

@@ -22,38 +22,56 @@
     "data/eval/qodo_release.jsonl"
   ],
   "train": {
-    "added": 2590,
+    "added": 2920,
     "calls": 3000,
     "categories": {
-      "bug": 726,
-      "correctness": 1027,
-      "maintainability": 240,
-      "performance": 117,
-      "security": 480
+      "bug": 1092,
+      "correctness": 918,
+      "maintainability": 320,
+      "performance": 70,
+      "security": 520
     },
-    "clean": 960,
-    "compatible": 160,
+    "clean": 720,
+    "compatible": 216,
+    "compatible_contracts": {
+      "cross_file": 80,
+      "file": 80
+    },
     "complete_provenance": 3000,
+    "contract_positives": {
+      "cross_file": 270,
+      "file": 270
+    },
     "cross_file": 900,
     "cross_maps": 900,
-    "empty_rate": 0.32,
-    "ending_gap": 0.003259,
+    "empty_rate": 0.24,
+    "empty_rates": {
+      "cross_file": 0.24,
+      "file": 0.24,
+      "file_with_map": 0.240506,
+      "file_without_map": 0.239583,
+      "oss": 0.24,
+      "programmatic": 0.24
+    },
+    "ending_gap": 0.0,
     "errors": [],
     "file_calls": 2100,
-    "file_maps": 946,
-    "final_gap": 0.00815,
+    "file_maps": 948,
+    "final_gap": 0.0,
     "final_plus_rate": {
-      "clean": 0.013542,
-      "positive": 0.005392
+      "clean": 0.0,
+      "positive": 0.0
     },
-    "findings": 2590,
+    "findings": 2920,
     "gates": {
       "clean": true,
+      "contract_split": true,
       "count": true,
       "cross_file": true,
       "duplicate_diffs_only_for_rules": true,
       "endings": true,
       "file_map": true,
+      "file_map_parity": true,
       "grounding": true,
       "language_clean": true,
       "language_total": true,
@@ -61,7 +79,12 @@
       "multi_hunk": true,
       "multiplicity": true,
       "oss_coverage": true,
+      "oss_diversity": true,
+      "oss_endings": true,
+      "oss_quartiles": true,
       "oss_share": true,
+      "oss_terminal": true,
+      "prompt_parity": true,
       "provenance": true,
       "qodo": true,
       "quartiles": true,
@@ -69,16 +92,17 @@
       "rules": true,
       "schema_and_wire": true,
       "size": true,
+      "source_parity": true,
       "strata": true,
       "terminal": true,
       "twins": true
     },
-    "grounded": 2590,
+    "grounded": 2920,
     "language_clean": {
-      "Go": 240,
-      "Python": 240,
-      "Rust": 240,
-      "TypeScript": 240
+      "Go": 180,
+      "Python": 180,
+      "Rust": 180,
+      "TypeScript": 180
     },
     "language_total": {
       "Go": 750,
@@ -89,58 +113,95 @@
     "licenses": {
       "MIT": 800
     },
-    "max_answer_bytes": 930,
-    "max_chars": 7798,
-    "max_message_bytes": 7108,
-    "max_summary_chars": 138,
+    "max_answer_bytes": 975,
+    "max_chars": 7826,
+    "max_message_bytes": 7139,
+    "max_summary_chars": 143,
     "mean_diff_chars": {
-      "clean": 1441.789583,
-      "positive": 1541.791667
+      "clean": 1531.976389,
+      "positive": 1573.136842
     },
-    "multi": 550,
-    "multi_hunk": 2731,
-    "multi_rate": 0.269608,
-    "multi_regression": 250,
+    "multi": 640,
+    "multi_hunk": 2725,
+    "multi_rate": 0.280702,
+    "multi_regression": 280,
     "oss_clean_multi_hunk": {
-      "Go": 80,
-      "Python": 80,
-      "Rust": 80,
-      "TypeScript": 80
+      "Go": 28,
+      "Python": 28,
+      "Rust": 28,
+      "TypeScript": 28
     },
-    "oss_commits": 309,
+    "oss_commits": 480,
+    "oss_ending_gap": 0.0,
+    "oss_final_gap": 0.0,
+    "oss_final_plus_rate": {
+      "clean": 0.0,
+      "positive": 0.0
+    },
+    "oss_plus_ending_rate": {
+      "clean": 0.0,
+      "positive": 0.0
+    },
+    "oss_quartile_rates": [
+      0.25,
+      0.25,
+      0.254934,
+      0.245066
+    ],
+    "oss_quartiles": [
+      152,
+      152,
+      155,
+      149
+    ],
     "oss_regressions": {
-      "Go": 40,
-      "Python": 40,
-      "Rust": 40,
-      "TypeScript": 40
+      "Go": 122,
+      "Python": 122,
+      "Rust": 122,
+      "TypeScript": 116
     },
     "oss_rule_positives": {
-      "Go": 40,
-      "Python": 40,
-      "Rust": 40,
-      "TypeScript": 40
+      "Go": 30,
+      "Python": 30,
+      "Rust": 30,
+      "TypeScript": 30
+    },
+    "oss_terminal": 0,
+    "oss_terminal_rate": 0.0,
+    "oss_verification": {
+      "ast:call-policy": 80,
+      "ast:caller-arity": 6,
+      "ast:early-cleanup": 6,
+      "ast:error-propagation": 49,
+      "ast:import-policy": 40,
+      "ast:inverted-guard": 32,
+      "ast:lost-return": 80,
+      "ast:missing-arguments": 130,
+      "ast:missing-await": 38,
+      "ast:self-comparison": 67,
+      "ast:unbound-reference": 80
     },
     "plus_ending_rate": {
-      "clean": 0.0052,
-      "positive": 0.001941
+      "clean": 0.0,
+      "positive": 0.0
     },
-    "positive": 2040,
+    "positive": 2280,
     "qodo": 0,
     "quartile_rates": [
-      0.250579,
-      0.250193,
-      0.254054,
-      0.245174
+      0.250685,
+      0.250685,
+      0.25411,
+      0.244521
     ],
     "quartiles": [
-      649,
-      648,
-      658,
-      635
+      732,
+      732,
+      742,
+      714
     ],
-    "regression_multi_rate": 0.277778,
-    "repair_pairs": 400,
-    "repo_families": 1724,
+    "regression_multi_rate": 0.264151,
+    "repair_pairs": 448,
+    "repo_families": 1676,
     "repos": {
       "gofiber/fiber": 200,
       "pytest-dev/pytest": 200,
@@ -149,41 +210,81 @@
     },
     "rule_modes": {
       "compliant": 40,
-      "off": 200,
-      "on": 240
+      "off": 120,
+      "on": 320
+    },
+    "rule_types": {
+      "call": 191,
+      "config": 23,
+      "dependency": 40,
+      "logging": 22,
+      "security": 22,
+      "test": 22
+    },
+    "slice_counts": {
+      "cross_file": 900,
+      "file": 2100,
+      "file_with_map": 948,
+      "file_without_map": 1152,
+      "oss": 800,
+      "programmatic": 2200
+    },
+    "slice_empty": {
+      "cross_file": 216,
+      "file": 504,
+      "file_with_map": 228,
+      "file_without_map": 276,
+      "oss": 192,
+      "programmatic": 528
     },
     "sources": {
       "oss": 800,
       "programmatic": 2200
     },
     "strata": {
-      "clean": 720,
+      "clean": 560,
       "contract": 540,
-      "regression": 900,
+      "regression": 1060,
       "rule": 480,
       "security": 360
     },
     "terminal": 0,
     "terminal_rate": 0.0,
-    "unique_diffs": 2800,
+    "unique_diffs": 2880,
     "valid_outputs": 3000
   },
   "val": {
-    "added": 259,
+    "added": 292,
     "calls": 300,
     "categories": {
-      "bug": 65,
-      "correctness": 105,
-      "maintainability": 24,
-      "performance": 17,
-      "security": 48
+      "bug": 109,
+      "correctness": 90,
+      "maintainability": 32,
+      "performance": 9,
+      "security": 52
     },
-    "clean": 96,
-    "compatible": 16,
+    "clean": 72,
+    "compatible": 22,
+    "compatible_contracts": {
+      "cross_file": 8,
+      "file": 8
+    },
     "complete_provenance": 300,
+    "contract_positives": {
+      "cross_file": 27,
+      "file": 27
+    },
     "cross_file": 90,
     "cross_maps": 90,
-    "empty_rate": 0.32,
+    "empty_rate": 0.24,
+    "empty_rates": {
+      "cross_file": 0.244444,
+      "file": 0.238095,
+      "file_with_map": 0.234043,
+      "file_without_map": 0.241379,
+      "oss": 0.2375,
+      "programmatic": 0.240909
+    },
     "ending_gap": 0.0,
     "errors": [],
     "file_calls": 210,
@@ -193,14 +294,16 @@
       "clean": 0.0,
       "positive": 0.0
     },
-    "findings": 259,
+    "findings": 292,
     "gates": {
       "clean": true,
+      "contract_split": true,
       "count": true,
       "cross_file": true,
       "duplicate_diffs_only_for_rules": true,
       "endings": true,
       "file_map": true,
+      "file_map_parity": true,
       "grounding": true,
       "language_clean": true,
       "language_total": true,
@@ -208,7 +311,12 @@
       "multi_hunk": true,
       "multiplicity": true,
       "oss_coverage": true,
+      "oss_diversity": true,
+      "oss_endings": true,
+      "oss_quartiles": true,
       "oss_share": true,
+      "oss_terminal": true,
+      "prompt_parity": true,
       "provenance": true,
       "qodo": true,
       "quartiles": true,
@@ -216,16 +324,17 @@
       "rules": true,
       "schema_and_wire": true,
       "size": true,
+      "source_parity": true,
       "strata": true,
       "terminal": true,
       "twins": true
     },
-    "grounded": 259,
+    "grounded": 292,
     "language_clean": {
-      "Go": 24,
-      "Python": 24,
-      "Rust": 24,
-      "TypeScript": 24
+      "Go": 18,
+      "Python": 18,
+      "Rust": 18,
+      "TypeScript": 18
     },
     "language_total": {
       "Go": 75,
@@ -237,58 +346,94 @@
       "BSD-3-Clause": 20,
       "MIT": 60
     },
-    "max_answer_bytes": 878,
-    "max_chars": 7373,
-    "max_message_bytes": 6689,
-    "max_summary_chars": 127,
+    "max_answer_bytes": 880,
+    "max_chars": 7441,
+    "max_message_bytes": 6756,
+    "max_summary_chars": 126,
     "mean_diff_chars": {
-      "clean": 1351.96875,
-      "positive": 1556.014706
+      "clean": 1576.319444,
+      "positive": 1576.425439
     },
-    "multi": 55,
-    "multi_hunk": 274,
-    "multi_rate": 0.269608,
-    "multi_regression": 25,
+    "multi": 64,
+    "multi_hunk": 276,
+    "multi_rate": 0.280702,
+    "multi_regression": 28,
     "oss_clean_multi_hunk": {
-      "Go": 8,
-      "Python": 8,
-      "Rust": 8,
-      "TypeScript": 8
+      "Go": 2,
+      "Python": 3,
+      "Rust": 3,
+      "TypeScript": 3
     },
-    "oss_commits": 44,
+    "oss_commits": 60,
+    "oss_ending_gap": 0.0,
+    "oss_final_gap": 0.0,
+    "oss_final_plus_rate": {
+      "clean": 0.0,
+      "positive": 0.0
+    },
+    "oss_plus_ending_rate": {
+      "clean": 0.0,
+      "positive": 0.0
+    },
+    "oss_quartile_rates": [
+      0.196721,
+      0.245902,
+      0.311475,
+      0.245902
+    ],
+    "oss_quartiles": [
+      12,
+      15,
+      19,
+      15
+    ],
     "oss_regressions": {
-      "Go": 4,
-      "Python": 4,
-      "Rust": 4,
-      "TypeScript": 4
+      "Go": 13,
+      "Python": 12,
+      "Rust": 12,
+      "TypeScript": 10
     },
     "oss_rule_positives": {
-      "Go": 4,
-      "Python": 4,
-      "Rust": 4,
-      "TypeScript": 4
+      "Go": 3,
+      "Python": 3,
+      "Rust": 3,
+      "TypeScript": 3
+    },
+    "oss_terminal": 0,
+    "oss_terminal_rate": 0.0,
+    "oss_verification": {
+      "ast:call-policy": 8,
+      "ast:caller-arity": 2,
+      "ast:error-propagation": 3,
+      "ast:import-policy": 4,
+      "ast:inverted-guard": 5,
+      "ast:lost-return": 8,
+      "ast:missing-arguments": 11,
+      "ast:missing-await": 3,
+      "ast:self-comparison": 9,
+      "ast:unbound-reference": 8
     },
     "plus_ending_rate": {
       "clean": 0.0,
       "positive": 0.0
     },
-    "positive": 204,
+    "positive": 228,
     "qodo": 0,
     "quartile_rates": [
-      0.258687,
-      0.247104,
-      0.262548,
-      0.23166
+      0.260274,
+      0.246575,
+      0.253425,
+      0.239726
     ],
     "quartiles": [
-      67,
-      64,
-      68,
-      60
+      76,
+      72,
+      74,
+      70
     ],
-    "regression_multi_rate": 0.277778,
-    "repair_pairs": 40,
-    "repo_families": 176,
+    "regression_multi_rate": 0.264151,
+    "repair_pairs": 45,
+    "repo_families": 171,
     "repos": {
       "gin-gonic/gin": 20,
       "pallets/flask": 20,
@@ -297,23 +442,47 @@
     },
     "rule_modes": {
       "compliant": 4,
-      "off": 20,
-      "on": 24
+      "off": 12,
+      "on": 32
+    },
+    "rule_types": {
+      "call": 19,
+      "config": 3,
+      "dependency": 4,
+      "logging": 2,
+      "security": 2,
+      "test": 2
+    },
+    "slice_counts": {
+      "cross_file": 90,
+      "file": 210,
+      "file_with_map": 94,
+      "file_without_map": 116,
+      "oss": 80,
+      "programmatic": 220
+    },
+    "slice_empty": {
+      "cross_file": 22,
+      "file": 50,
+      "file_with_map": 22,
+      "file_without_map": 28,
+      "oss": 19,
+      "programmatic": 53
     },
     "sources": {
       "oss": 80,
       "programmatic": 220
     },
     "strata": {
-      "clean": 72,
+      "clean": 56,
       "contract": 54,
-      "regression": 90,
+      "regression": 106,
       "rule": 48,
       "security": 36
     },
     "terminal": 0,
     "terminal_rate": 0.0,
-    "unique_diffs": 280,
+    "unique_diffs": 288,
     "valid_outputs": 300
   }
 }

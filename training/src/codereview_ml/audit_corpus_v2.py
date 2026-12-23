@@ -14,7 +14,7 @@ from .paths import load_system_prompt, repo_root
 from .schema import CodeReviewOutput
 
 SIZES = {"train": 3000, "val": 300}
-MIX = {"regression": .30, "clean": .25, "contract": .18, "rule": .15, "security": .12}
+MIX = {"regression": .353333, "clean": .186667, "contract": .18, "rule": .16, "security": .12}
 REFERENCES = [
     "data/pilot_v2/train.jsonl", "data/pilot_v2/val.jsonl", "eval/pilot_panel_v2.jsonl",
     "eval/counterfactual_probes_v2.jsonl", "eval/sample_cases.jsonl",
@@ -88,21 +88,77 @@ def wire(user, diff, lang):
     return ext, cross, paths, ctx, rules
 
 
-def upstream_patch(diff, findings):
-    """Undo exactly one renamed identifier and check the resulting upstream hash."""
+def valid_edit(kind, original, changed):
+    """Check a single mutation independently of the builder's tree-sitter traversal."""
+    if original == changed:
+        return False
+    if kind == "ast:unbound-reference":
+        before, after = (re.split(r"(\b\w+\b)", s) for s in (original, changed))
+        edits = [j for j, (x, y) in enumerate(zip(before, after)) if x != y]
+        return len(before) == len(after) and len(edits) == 1 and edits[0] % 2 == 1
+    if kind == "ast:missing-arguments":
+        return any(changed == original[:m.end()] + original[j:]
+                   for m in re.finditer(r"\b(?:Some|Ok|Err|len|cap|isinstance|getattr|hasattr)\(", original)
+                   for j in range(m.end()+1, len(original)) if original[j] == ")")
+    if kind == "ast:self-comparison":
+        return any(original.startswith(changed[:m.start(1)] + m[1] + " " + m[2] + " ")
+                   and original.endswith(changed[m.end():])
+                   for m in re.finditer(r"\b(\w+) ([!=]==?) \1\b", changed))
+    if kind == "ast:inverted-guard":
+        swap = {"is": "is not", "is not": "is", "==": "!=", "!=": "==", "===": "!==", "!==": "==="}
+        return any(original[:m.start()] + swap[m[0]] + original[m.end():] == changed
+                   for m in re.finditer(r"(?<= )(?:is not|is|[!=]==?)(?= (?:None|nil|null|undefined)\b)", original))
+    edits = {"ast:missing-await": [("await ", ""), (".await", "")],
+             "ast:lost-return": [("return ", "")], "ast:early-cleanup": [("defer ", "")],
+             "ast:error-propagation": [("?", ".unwrap()"), ("err", "nil")]}
+    return any(original[:m.start()] + new + original[m.end():] == changed
+               for old, new in edits.get(kind, []) for m in re.finditer(re.escape(old), original))
+
+
+def upstream_patch(diff, findings, verification, symbol=None):
+    """Reconstruct the exact pre-mutation upstream patch from the repair."""
     finding, = findings
     original = finding["suggestion"]
     lines = diff.splitlines()
+    path = None
     for i, raw in enumerate(lines):
+        if raw.startswith("=== File: "):
+            path = raw[10:-4]
         match = LINE.fullmatch(raw)
-        if match and match[2] == "+" and int(match[1]) == finding["line"]:
-            before = re.split(r"(\b\w+\b)", original)
-            after = re.split(r"(\b\w+\b)", match[3])
-            changes = [j for j, (x, y) in enumerate(zip(before, after)) if x != y]
-            if len(before) == len(after) and len(changes) == 1 and changes[0] % 2:
-                lines[i] = raw[:match.start(3)] + original
-                return digest("\n".join(lines))
-    raise ValueError("Expected a single forward identifier mutation")
+        if not match or match[2] != "+" or (path, int(match[1])) != (finding["file"], finding["line"]):
+            continue
+        if symbol:
+            edited = re.sub(rf"\b{re.escape(symbol)}\([^)]+\)", symbol + "()", original)
+            valid = original != edited and edited == match[3]
+        else:
+            valid = valid_edit(verification, original, match[3])
+        if valid:
+            lines[i] = raw[:match.start(3)] + original
+            return digest("\n".join(lines))
+    raise ValueError("Invalid OSS mutation")
+
+
+def contract_evidence(symbols, paths, diff, ctx):
+    if not isinstance(symbols, list) or not symbols or not ctx.startswith("### Architecture map\nIndexed 2 source files:\n"):
+        return False
+    sections = diff.split("=== File: ")[1:]
+    for symbol in symbols:
+        name = re.escape(symbol)
+        call = rf"\b{name}\("
+        definition = rf"\b(?:def|function|fn|func) {name}\("
+        callers = [s for s in sections if re.search(rf"^L\d+ +\| \+.*{call}", s, re.M)
+                   and not re.search(definition, s)]
+        if len(callers) != 1:
+            return False
+        if len(paths) == 1:
+            external = ctx.partition("### Referenced definitions in other files\n")[2]
+            entry = re.search(rf"- `([^:`]+):\d+-\d+` \(\w+ {name}\):\n```\n([^\n]+)", external)
+            if (not entry or entry[1] in paths or f"- {entry[1]}:" not in ctx
+                    or not re.search(definition, entry[2])):
+                return False
+        elif not any(re.search(definition, s) for s in sections if s != callers[0]):
+            return False
+    return True
 
 
 def audit_split(path, split, notices):
@@ -111,7 +167,12 @@ def audit_split(path, split, notices):
     stats, strata, languages, empty = Counter(), Counter(), Counter(), Counter()
     counts, modes, repos, licenses = Counter(), Counter(), Counter(), Counter()
     oss_clean, oss_positive, oss_rules = Counter(), Counter(), Counter()
-    quartiles = [0] * 4
+    slice_counts, slice_empty = Counter(), Counter()
+    contracts, compatible, verification = Counter(), Counter(), Counter()
+    oss_contract_pairs = defaultdict(list)
+    rule_types, rule_languages = Counter(), Counter()
+    quartiles, oss_quartiles = [0] * 4, [0] * 4
+    oss_ends, oss_final = defaultdict(list), defaultdict(list)
     ends, final, lengths = defaultdict(list), defaultdict(list), defaultdict(list)
     rule_pairs = defaultdict(list)
     families = defaultdict(list)
@@ -153,7 +214,7 @@ def audit_split(path, split, notices):
             ext, cross, paths, ctx, rules = wire(user, diff, lang)
             if (not family or p["split"] != split or kind not in MIX or p["is_clean"] is not clean
                     or p["prompt_type"] != ("cross_file" if cross else "file")
-                    or (kind != "rule" and clean != (kind == "clean")) or (kind == "contract" and not cross)):
+                    or (kind != "rule" and clean != (kind == "clean"))):
                 raise ValueError("Inconsistent provenance")
             stats["cross_file"] += cross
             if ctx:
@@ -165,6 +226,18 @@ def audit_split(path, split, notices):
                     stats["invalid_context"] += 1
             if digest(ctx) != p.get("context_sha256"):
                 stats["invalid_context"] += 1
+            prompt = p["prompt_type"]
+            if kind == "contract" or p.get("contract_symbols"):
+                if (not contract_evidence(p.get("contract_symbols"), paths, diff, ctx)
+                        or (kind != "contract" and not clean)):
+                    stats["invalid_context"] += 1
+                (compatible if clean else contracts)[prompt] += 1
+            slices = [source, prompt]
+            if not cross:
+                slices.append("file_with_map" if ctx else "file_without_map")
+            slice_counts.update(slices)
+            if clean:
+                slice_empty.update(slices)
             languages[lang] += 1
             empty[lang] += clean
             strata[kind] += 1
@@ -178,6 +251,9 @@ def audit_split(path, split, notices):
             if kind == "rule":
                 mode = p.get("mode")
                 modes[mode] += 1
+                rule_languages[lang, mode == "on"] += 1
+                if not clean:
+                    rule_types[p.get("rule_type", "")] += 1
                 if (mode not in ("on", "off", "compliant") or (mode == "on") == clean
                         or not p.get("policy") or (p["policy"] in rules) != (mode != "off")
                         or not 8 <= len(set(rules)) - int(mode != "off") <= 25 or len(set(rules)) != len(rules)):
@@ -194,11 +270,35 @@ def audit_split(path, split, notices):
                         or not license_ok(notice, origin.spdx)
                         or not all(re.fullmatch("[a-f0-9]{40}", p[k]) for k in ("commit", "blob"))):
                     stats["bad_license"] += 1
-                expected_sha = upstream_patch(diff, findings) if kind == "regression" else sha
-                if (p["upstream_diff_sha256"] != expected_sha
-                        or p["verification"] != {"clean": "git:forward+syntax", "rule": "ast:call-policy",
-                                                "regression": "ast:unbound-reference"}[kind]):
-                    raise ValueError("Unexpected OSS mutation")
+                mechanism = p["verification"]
+                if p.get("contract_symbols"):
+                    symbol, = p["contract_symbols"]
+                    if not re.fullmatch("[a-f0-9]{40}", p["provider_blob"]):
+                        raise ValueError("Missing provider blob")
+                    key = p["commit"], p["blob"], p["provider_blob"], symbol, prompt, p["upstream_diff_sha256"]
+                    oss_contract_pairs[key].append(clean)
+                if kind == "contract":
+                    symbol, = p["contract_symbols"]
+                    if mechanism != "ast:caller-arity":
+                        raise ValueError("Unexpected OSS contract")
+                    expected_sha = upstream_patch(diff, findings, mechanism, symbol)
+                elif kind == "regression":
+                    expected_sha = upstream_patch(diff, findings, mechanism)
+                elif kind == "rule":
+                    expected_sha = sha
+                    expected = {"call": "ast:call-policy", "dependency": "ast:import-policy"}
+                    if mechanism != expected.get(p.get("rule_type")):
+                        raise ValueError("Unexpected OSS policy")
+                elif kind == "clean" and mechanism == "git:forward+syntax":
+                    expected_sha = sha
+                else:
+                    raise ValueError("Unexpected OSS verification")
+                if p["upstream_diff_sha256"] != expected_sha:
+                    raise ValueError("Unexpected OSS patch")
+                if not clean:
+                    verification[mechanism] += 1
+                oss_ends[group].extend(h[-1] == "+" for h in hunks)
+                oss_final[group].append(hunks[-1][-1] == "+")
                 repos[p["repo"]] += 1
                 commits.add((p["repo"], p["commit"]))
                 licenses[p["license"]] += 1
@@ -209,7 +309,7 @@ def audit_split(path, split, notices):
                 engine = "ast-policy" if kind == "rule" else {"py": "python", "ts": "node", "rs": "rustc", "go": "go"}[ext]
                 if repo or p["license"] != "N/A (original fixtures)" or not p["verification"].startswith(engine + ":"):
                     raise ValueError("Unexpected fixture source")
-                families[family].append((clean, kind, p["verification"], sha))
+                families[family].append((clean, kind, p["verification"], prompt, p.get("contract_symbols")))
             else:
                 raise ValueError("Unknown source")
             stats["complete_provenance"] += 1
@@ -224,7 +324,11 @@ def audit_split(path, split, notices):
                 stats["grounded"] += 1
                 stats["added"] += hunk[index] == "+"
                 stats["terminal"] += index == len(hunk)-1
-                quartiles[int((index + .5)*4/len(hunk))] += 1
+                q = int((index + .5)*4/len(hunk))
+                quartiles[q] += 1
+                if source == "oss":
+                    oss_quartiles[q] += 1
+                    stats["oss_terminal"] += index == len(hunk)-1
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             errors.append(f"{split}:{i} {str(exc)[:150]}")
 
@@ -235,22 +339,33 @@ def audit_split(path, split, notices):
         return round(abs(rates["positive"] - rates["clean"]), 6)
 
     def balanced(counter):
-        return all((.12 if lang == "Go" else .22) <= ratio(counter[lang], sum(counter.values())) <= .35
-                   for lang in LANG.values())
+        return all(counter[lang] * 4 == sum(counter.values()) > 0 for lang in LANG.values())
 
+    def parity(a, b):
+        return (all(.20 <= rates[k] <= .28 for k in (a, b))
+                and round(abs(rates[a] - rates[b]), 6) <= .04)
+
+    slices = ("oss", "programmatic", "file", "cross_file", "file_with_map", "file_without_map")
+    rates = {k: ratio(slice_empty[k], slice_counts[k]) for k in slices}
     for pair in rule_pairs.values():
         by_mode = dict(pair)
         if "off" in by_mode and (len(pair) != 2 or "on" not in by_mode or
                                 not by_mode["off"] < by_mode["on"] or
                                 len(by_mode["on"] - by_mode["off"]) != 1):
             stats["bad_rules"] += 1
+    for pair in oss_contract_pairs.values():
+        if sorted(pair) != [False, True]:
+            stats["bad_twins"] += 1
     for group in families.values():
         if any(c for c, *_ in group):
-            if len(group) != 2 or sum(c for c, *_ in group) != 1 or group[0][2] != group[1][2]:
+            if len(group) != 2 or sum(c for c, *_ in group) != 1 or group[0][2:] != group[1][2:]:
                 stats["bad_twins"] += 1
             else:
                 stats["repair_pairs"] += all(kind != "rule" for _, kind, *_ in group)
     plus, last = mean(ends), mean(final)
+    oss_plus, oss_last = mean(oss_ends), mean(oss_final)
+    oss_total = sum(oss_quartiles)
+    oss_positives = sum(verification.values())
     total = stats["findings"]
     file_calls = n - stats["cross_file"]
     multi = ratio(stats["multi"], stats["positive"])
@@ -265,7 +380,17 @@ def audit_split(path, split, notices):
         "grounding": stats["added"] == stats["grounded"] == total > 0,
         "language_total": balanced(languages),
         "language_clean": balanced(empty),
-        "clean": .28 <= empty_rate <= .33,
+        "clean": .22 <= empty_rate <= .255,
+        "source_parity": parity("oss", "programmatic"),
+        "prompt_parity": parity("file", "cross_file"),
+        "file_map_parity": parity("file_with_map", "file_without_map"),
+        "contract_split": all(contracts[k] >= SIZES[split] // 15 and compatible[k] > 0
+                              and ratio(contracts[k], strata["contract"]) >= .45 for k in ("file", "cross_file")),
+        "oss_diversity": (len(verification) >= 5 and max(verification.values()) <= .28 * oss_positives
+                          and verification["ast:unbound-reference"] <= .15 * oss_positives),
+        "oss_terminal": stats["oss_terminal"] == 0,
+        "oss_quartiles": all(.18 <= ratio(q, oss_total) <= .32 for q in oss_quartiles),
+        "oss_endings": max(gap(oss_plus), gap(oss_last)) <= .04,
         "oss_share": .25 <= ratio(counts["oss"], n) <= .40,
         "licenses": not stats["bad_license"],
         "oss_coverage": all(oss_clean[k] and oss_positive[k] and oss_rules[k] for k in LANG.values()),
@@ -273,12 +398,15 @@ def audit_split(path, split, notices):
         "repo_map": stats["cross_maps"] == stats["cross_file"] and not stats["invalid_context"],
         "file_map": .40 <= ratio(stats["file_maps"], file_calls) <= .50,
         "rules": (not stats["bad_rules"] and all(modes[k] for k in ("on", "off", "compliant"))
-                  and modes["on"] == modes["off"] + modes["compliant"]),
+                  and .65 <= ratio(modes["on"], strata["rule"]) <= .70
+                  and {"dependency", "call", "logging", "security", "config", "test"} <= rule_types.keys()
+                  and all(rule_languages[lang, on] * 4 == (modes["on"] if on else modes["off"] + modes["compliant"])
+                          for lang in LANG.values() for on in (True, False))),
         "twins": stats["repair_pairs"] >= .10*n and not stats["bad_twins"],
         "duplicate_diffs_only_for_rules": unique_diffs == n - modes["off"],
         "multi_hunk": stats["multi_hunk"] >= .8*n,
         "multiplicity": .25 <= multi <= .30 and .25 <= multi_reg <= .30,
-        "terminal": ratio(stats["terminal"], total) <= .02,
+        "terminal": stats["terminal"] == 0,
         "quartiles": all(.18 <= ratio(q, total) <= .32 for q in quartiles),
         "endings": max(gap(plus), gap(last)) <= .04,
         # Byte-level BPE fallback cannot exceed one token per UTF-8 byte.
@@ -289,6 +417,12 @@ def audit_split(path, split, notices):
     return dict(calls=n, strata=dict(strata), language_total=dict(languages), language_clean=dict(empty),
                 sources=dict(counts), repos=dict(repos), licenses=dict(licenses), oss_clean_multi_hunk=dict(oss_clean),
                 oss_regressions=dict(oss_positive), oss_rule_positives=dict(oss_rules), rule_modes=dict(modes),
+                slice_counts=dict(slice_counts), slice_empty=dict(slice_empty), empty_rates=rates,
+                contract_positives=dict(contracts), compatible_contracts=dict(compatible), rule_types=dict(rule_types),
+                oss_verification=dict(verification), oss_quartiles=oss_quartiles,
+                oss_quartile_rates=[ratio(q, oss_total) for q in oss_quartiles],
+                oss_terminal_rate=ratio(stats["oss_terminal"], oss_total), oss_ending_gap=gap(oss_plus),
+                oss_final_gap=gap(oss_last), oss_plus_ending_rate=oss_plus, oss_final_plus_rate=oss_last,
                 file_calls=file_calls, empty_rate=empty_rate, multi_rate=multi, regression_multi_rate=multi_reg,
                 quartiles=quartiles, quartile_rates=[ratio(q, total) for q in quartiles],
                 terminal_rate=ratio(stats["terminal"], total), plus_ending_rate=plus, ending_gap=gap(plus),

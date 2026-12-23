@@ -11,7 +11,7 @@ import pytest
 from codereview_ml.audit_corpus_v2 import SIZES, audit, audit_split, exclusions, identity, overlap, parse_diff
 from codereview_ml.corpus_v2_builder import DATA, generated, render_group
 from codereview_ml.corpus_v2_fixtures import Trials
-from codereview_ml.corpus_v2_sources import LANG, verify_patch
+from codereview_ml.corpus_v2_sources import LANG, digest, verify_patch
 from codereview_ml.paths import repo_root
 from codereview_ml.train import load_config
 
@@ -34,6 +34,23 @@ def test_published_corpus(tmp_path):
         assert m["sources"]["oss"] == expected * 4 // 15
         assert .4 <= m["file_maps"] / m["file_calls"] <= .5
         assert all(m["gates"].values())
+        assert m["empty_rate"] == .24
+        assert m["contract_positives"] == dict(file=expected * 9 // 100, cross_file=expected * 9 // 100)
+        assert min(m["compatible_contracts"].values()) > 0
+        assert m["rule_modes"] == dict(on=expected * 8 // 75, off=expected // 25, compliant=expected // 75)
+        assert {"dependency", "call", "logging", "config", "security", "test"} <= m["rule_types"].keys()
+        for a, b in [("oss", "programmatic"), ("file", "cross_file"), ("file_with_map", "file_without_map")]:
+            rates = m["empty_rates"]
+            assert .20 <= rates[a] <= .28 and .20 <= rates[b] <= .28
+            assert abs(rates[a] - rates[b]) <= .04
+        mechanisms = m["oss_verification"]
+        positives = sum(mechanisms.values())
+        assert positives == m["sources"]["oss"] - m["slice_empty"]["oss"]
+        assert len(mechanisms) >= 6 and max(mechanisms.values()) <= .25 * positives
+        assert mechanisms["ast:unbound-reference"] <= .15 * positives
+        assert m["oss_terminal"] == m["terminal"] == 0
+        assert all(.18 <= q <= .32 for q in m["oss_quartile_rates"])
+        assert max(m["oss_ending_gap"], m["oss_final_gap"]) <= .04
 
 
 def test_balanced_wire_targets_and_held_out_repositories():
@@ -52,11 +69,11 @@ def test_balanced_wire_targets_and_held_out_repositories():
             clean[lang] += empty
             paired[diff].append(empty)
         assert totals == {lang: n // 4 for lang in LANG.values()}
-        assert clean == {lang: n * 8 // 100 for lang in LANG.values()}
+        assert clean == {lang: n * 6 // 100 for lang in LANG.values()}
         assert not any(overlap(ids, refs).values())
         refs.update(ids)
         controls = [v for v in paired.values() if len(v) > 1]
-        assert len(controls) == n // 15
+        assert len(controls) == n // 25
         assert all(sorted(labels) == [False, True] for labels in controls)
 
 
@@ -90,15 +107,82 @@ def test_audit_detects_tampering(tmp_path):
     oss["provenance"]["license"] = "GPL-3.0"
     cross = next(row for row in rows if row["provenance"]["stratum"] == "contract")
     cross["messages"][1]["content"] = cross["messages"][1]["content"].replace("### Architecture map", "map")
-    bad = next(row for row in rows if row["provenance"]["stratum"] == "regression")
+    bad = next(row for row in rows if row["provenance"]["stratum"] == "regression"
+               and row["provenance"]["source"] == "programmatic")
     answer = json.loads(bad["messages"][2]["content"])
     answer["findings"][0]["line"] = 999999
     bad["messages"][2]["content"] = json.dumps(answer)
-    target = tmp_path / "val.jsonl"
-    target.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf8")
-    notices = json.loads((DATA / "licenses.json").read_text(encoding="utf8"))
-    result, _ = audit_split(target, "val", notices)
+    result = audit_rows(tmp_path, rows)
     assert all(not result["gates"][k] for k in ("licenses", "grounding", "repo_map"))
+
+
+def audit_rows(tmp_path, rows):
+    path = tmp_path / "val.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf8")
+    notices = json.loads((DATA / "licenses.json").read_text(encoding="utf8"))
+    return audit_split(path, "val", notices)[0]
+
+
+def test_audit_rejects_skewed_wire_slices(tmp_path):
+    rows = read_rows("val")
+    # Substitute clean OSS file reviews for positive cross-file reviews.
+    clean = next(row for row in rows if row["provenance"]["source"] == "oss"
+                 and row["provenance"]["prompt_type"] == "file"
+                 and row["provenance"]["is_clean"] and "### Architecture map" in row["messages"][1]["content"])
+    for i, row in enumerate(rows):
+        if row["provenance"]["prompt_type"] == "cross_file" and row["provenance"]["stratum"] == "contract":
+            rows[i] = clean
+    metrics = audit_rows(tmp_path, rows)
+    for gate in ("prompt_parity", "source_parity", "file_map_parity", "contract_split", "language_clean", "clean"):
+        assert not metrics["gates"][gate]
+
+
+def test_audit_rejects_dominant_oss_mechanism(tmp_path):
+    rows = read_rows("val")
+
+    def regression(row):
+        p = row["provenance"]
+        return p["source"] == "oss" and p["stratum"] == "regression"
+
+    repeated = next(row for row in rows if regression(row))
+    metrics = audit_rows(tmp_path, [repeated if regression(row) else row for row in rows])
+    assert not metrics["gates"]["oss_diversity"]
+    assert not metrics["gates"]["oss_quartiles"]
+    assert metrics["gates"]["source_parity"]
+
+
+def test_oss_contracts_have_matching_clean_twins():
+    for split in SIZES:
+        pairs = defaultdict(list)
+        for row in read_rows(split):
+            p = row["provenance"]
+            if p["source"] == "oss" and p.get("contract_symbols"):
+                pairs[p["prompt_type"], p["upstream_diff_sha256"]].append(p["is_clean"])
+        assert {prompt for prompt, _ in pairs} == {"file", "cross_file"}
+        assert all(sorted(labels) == [False, True] for labels in pairs.values())
+
+
+def test_oss_mutation_cannot_be_relabelled(tmp_path):
+    rows = read_rows("val")
+    row = next(row for row in rows if row["provenance"]["verification"] == "ast:missing-arguments")
+    row["provenance"]["verification"] = "ast:missing-await"
+    metrics = audit_rows(tmp_path, rows)
+    assert not metrics["gates"]["provenance"]
+    assert "Invalid OSS mutation" in metrics["errors"][0]
+
+
+def test_single_file_contract_needs_actual_external_definition(tmp_path):
+    rows = read_rows("val")
+    row = next(row for row in rows if row["provenance"]["stratum"] == "contract"
+               and row["provenance"]["prompt_type"] == "file")
+    user = row["messages"][1]
+    prefix, _, tail = user["content"].partition("### Referenced definitions in other files")
+    user["content"] = prefix.rstrip() + "\n\nDiff:\n" + tail.rpartition("\nDiff:\n")[2]
+    ctx = prefix.partition("\n\nRepository context:\n")[2].strip()
+    row["provenance"]["context_sha256"] = digest(ctx)
+    metrics = audit_rows(tmp_path, rows)
+    assert not metrics["errors"]
+    assert not metrics["gates"]["repo_map"]
 
 
 def test_audit_cli_fails_closed(tmp_path):
@@ -119,6 +203,6 @@ def test_train_v2_config():
     train = cfg["training"]
     assert train["num_train_epochs"] == train["per_device_train_batch_size"] == 1
     assert train["gradient_accumulation_steps"] == 16
-    assert train["learning_rate"] == 3e-5 and train["eval_steps"] == train["save_steps"] == 50
+    assert train["learning_rate"] == 2e-5 and train["eval_steps"] == train["save_steps"] == 50
     assert train["save_total_limit"] == 4 and train["output_dir"] == "outputs/train-v2-qwen3-coder-30b-a3b"
     assert cfg["export"]["quantization_methods"] == []
